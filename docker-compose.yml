@@ -1,0 +1,14 @@
+services:
+  app:
+    build: .
+    ports:
+      - "${PORT:-3000}:3000"
+    environment:
+      - SESSION_SECRET=${SESSION_SECRET:-change-me-in-production}
+      - SEED_DEMO=${SEED_DEMO:-true}
+    volumes:
+      - ledger-data:/data
+    restart: unless-stopped
+
+volumes:
+  ledger-data:

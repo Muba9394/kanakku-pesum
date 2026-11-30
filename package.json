@@ -1,0 +1,12 @@
+{
+  "name": "kanakku-pesum",
+  "version": "1.0.0",
+  "description": "Tamil voice-first credit ledger (khata) for small shops",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test test/*.test.js"
+  },
+  "engines": { "node": ">=22.13" },
+  "dependencies": { "express": "^4.19.2" }
+}
