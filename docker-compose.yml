@@ -4,8 +4,13 @@ services:
     ports:
       - "${PORT:-3000}:3000"
     environment:
-      - SESSION_SECRET=${SESSION_SECRET:-change-me-in-production}
+      - SESSION_SECRET=${SESSION_SECRET:-}
       - SEED_DEMO=${SEED_DEMO:-true}
+      # Optional: best Tamil voice + speech recognition via Sarvam AI. Leave empty to use the free defaults.
+      - SARVAM_API_KEY=${SARVAM_API_KEY:-}
+      - SARVAM_TTS_SPEAKER=${SARVAM_TTS_SPEAKER:-}
+      - SARVAM_TTS_MODEL=${SARVAM_TTS_MODEL:-}
+      - SARVAM_STT_MODEL=${SARVAM_STT_MODEL:-}
     volumes:
       - ledger-data:/data
     restart: unless-stopped

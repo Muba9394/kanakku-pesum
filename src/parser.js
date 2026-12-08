@@ -41,15 +41,23 @@ const NUM_FRAGMENTS = [
   ['இருபது', 20], ['இருவது', 20],
   ['பத்தொன்பது', 19], ['பதினெட்டு', 18], ['பதினேழு', 17], ['பதினாறு', 16],
   ['பதினைந்து', 15], ['பதினஞ்சு', 15], ['பதினான்கு', 14], ['பதிநாலு', 14],
-  ['பதின்மூன்று', 13], ['பதிமூணு', 13], ['பன்னிரண்டு', 12], ['பன்னெண்டு', 12],
+  ['பதின்மூன்று', 13], ['பதிமூன்று', 13], ['பதிமூணு', 13], ['பன்னிரண்டு', 12], ['பன்னெண்டு', 12],
   ['பதினொன்று', 11], ['பதினொண்ணு', 11],
   ['பத்து', 10],
   ['ஒன்பது', 9], ['எட்டு', 8], ['ஏழு', 7], ['ஆறு', 6], ['ஐந்து', 5], ['அஞ்சு', 5],
+  // joining (sandhi) forms used before another number word: இருபத்தி ஒன்று, நானூற்றி ஐம்பது
+  ['இருபத்தி', 20], ['இருபத்து', 20], ['முப்பத்தி', 30], ['நாற்பத்தி', 40], ['நாப்பத்தி', 40], ['நாற்பத்து', 40],
+  ['ஐம்பத்தி', 50], ['அம்பத்தி', 50], ['ஐம்பத்து', 50], ['அறுபத்தி', 60], ['அறுவத்தி', 60], ['எழுபத்தி', 70], ['எழுவத்தி', 70],
+  ['எண்பத்தி', 80], ['எம்பத்தி', 80], ['தொண்ணூற்றி', 90], ['தொண்ணூத்தி', 90],
+  ['இருநூற்றி', 200], ['முந்நூற்றி', 300], ['முன்னூற்றி', 300], ['நானூற்றி', 400], ['ஐநூற்றி', 500], ['அறுநூற்றி', 600],
+  ['எழுநூற்றி', 700], ['எண்ணூற்றி', 800], ['இருநூத்தி', 200], ['முன்னூத்தி', 300], ['நானூத்தி', 400], ['ஐநூத்தி', 500],
+  ['ஒன்று', 1], ['ஒன்னு', 1], ['ஒண்ணு', 1],
   ['நான்கு', 4], ['நாலு', 4], ['மூன்று', 3], ['மூணு', 3], ['இரண்டு', 2], ['ரெண்டு', 2],
 ].sort((a, b) => b[0].length - a[0].length);
 
 const THOUSAND = ['ஆயிரத்து', 'ஆயிரம்', 'ஆயிரம'];
-const LAKH = ['லட்சம்', 'இலட்சம்', 'லட்ச'];
+const LAKH = ['லட்சத்து', 'லட்சம்', 'இலட்சம்', 'லட்ச'];
+const CRORE = ['கோடியே', 'கோடி'];
 
 // Parse a Tamil number-word phrase starting at the first number word found.
 const SANDHI_THOUSANDS = [
@@ -60,7 +68,8 @@ const SANDHI_THOUSANDS = [
   ['ஐம்பதாயிரம்', 'ஐம்பது ஆயிரம்'],
 ];
 function parseTamilWords(text) {
-  for (const [a, b] of SANDHI_THOUSANDS) text = text.split(a).join(b);
+  // match the stem so both ...ஆயிரம் and ...ஆயிரத்து forms are split: இரண்டாயிரத்து -> இரண்டு ஆயிரத்து
+  for (const [a, b] of SANDHI_THOUSANDS) text = text.split(a.slice(0, -2)).join(b.slice(0, -2));
   let i = 0;
   let total = 0;
   let current = 0;
@@ -69,6 +78,11 @@ function parseTamilWords(text) {
   const s = text;
   while (i < s.length) {
     const rest = s.slice(i);
+    const crore = CRORE.find((w) => rest.startsWith(w));
+    if (crore) {
+      total = (total + (current || 1)) * 10000000;
+      current = 0; found = true; i += crore.length; lastEnd = i; continue;
+    }
     const lakh = LAKH.find((w) => rest.startsWith(w));
     if (lakh) {
       total += (current || 1) * 100000;
@@ -94,7 +108,7 @@ function parseTamilWords(text) {
       // lookahead: continue only if next token starts a number word
       const nxt = s.slice(i + 1);
       const more = NUM_FRAGMENTS.some(([w]) => nxt.startsWith(w)) ||
-        THOUSAND.some((w) => nxt.startsWith(w)) || LAKH.some((w) => nxt.startsWith(w));
+        THOUSAND.some((w) => nxt.startsWith(w)) || LAKH.some((w) => nxt.startsWith(w)) || CRORE.some((w) => nxt.startsWith(w));
       if (more) { i += 1; continue; }
       break;
     }
@@ -150,8 +164,8 @@ function extractAmount(raw) {
 }
 
 // Words that signal a payment received from the customer.
-const PAYMENT_RE = /([ககு][ொு]?டுத்துட்ட|குடுத்துட்ட|கொடுத்துட்ட|தந்தார்|தந்தாரு|தந்தாங்க|தந்தான்|வந்துச்சு|வந்தாச்சு|கட்டிட்டாரு|கட்டி|கட்டின|கட்டிட|செலுத்த|திருப்பி|திரும்ப|கொடுத்தார்|கொடுத்தாங்க|கொடுத்தான்|கொடுத்தாள்|கொடுத்தாரு|கொடுத்தாங்க|குடுத்தார்|குடுத்தாங்க|குடுத்தாரு|குடுத்தான்|வசூல்|பணம் வந்த|வந்தது|\bpaid\b|\bpayment\b|\breceived\b|\bgave me\b|\bjama\b|செட்டில்)/i;
-const CREDIT_RE = /(கடனுக்கு|கடனில்|கடனா|வாங்கிட்டு|எடுத்துட்டு|கடன்|கடனா|பாக்கி|உதார்|உதாரு|உத்தார்|வாங்கி|வாங்கினா|எடுத்து|எழுது|\bcredit\b|\budhaar\b|\budhar\b|\bborrow)/i;
+const PAYMENT_RE = /(தந்துட்ட|தந்துட்டு|தந்திட்ட|குடுத்துட்டு போ|கொடுத்துட்டு போ|\b[kg][ou]d?uth(u?t+)?(ar|aa|aru|anga|en)\b|\bkattit|\bthandh?ar|\bvandhuchu|\bsettle|கட்டிப்புட்ட|கொடுத்துப்புட்ட|குடுத்துப்புட்ட|குடுத்துபோட்ட|கொடுத்துபோட்ட|அடைச்சிட்ட|அடைச்சுட்ட|அடைச்சாரு|அடைச்சாங்க|தீர்த்துட்ட|தீர்த்தாரு|தந்நு|தந்நாரு|தந்நாங்க|துட்டு குடுத்த|துட்டு கொடுத்த|கேஷ் குடுத்த|கேஷ் கொடுத்த|பைசா தந்த|காசு வந்த|காசு குடுத்த|காசு கொடுத்த|ஜமா|[ககு][ொு]?டுத்துட்ட|குடுத்துட்ட|கொடுத்துட்ட|தந்தார்|தந்தாரு|தந்தாங்க|தந்தான்|வந்துச்சு|வந்தாச்சு|கட்டிட்டாரு|கட்டி|கட்டின|கட்டிட|செலுத்த|திருப்பி|திரும்ப|கொடுத்தார்|கொடுத்தாங்க|கொடுத்தான்|கொடுத்தாள்|கொடுத்தாரு|கொடுத்தாங்க|குடுத்தார்|குடுத்தாங்க|குடுத்தாரு|குடுத்தான்|வசூல்|பணம் வந்த|வந்தது|\bpaid\b|\bpayment\b|\breceived\b|\bgave me\b|\bjama\b|செட்டில்)/i;
+const CREDIT_RE = /(\bkadan[a-z]*|\bkanakkula\b|\bezhuthu|கணக்குல|கணக்கில்|கணக்கிலே|அக்கவுண்ட்ல|வச்சுக்கோ|வச்சுக்க|வெச்சுக்கோ|எழுதிக்கோ|எழுதிக்க|எழுதிக்கங்க|கடன்ல|கடம்|கடனுக்கு|கடனில்|கடனா|வாங்கிட்டு|எடுத்துட்டு|கடன்|கடனா|பாக்கி|உதார்|உதாரு|உத்தார்|வாங்கி|வாங்கினா|எடுத்து|எழுது|\bcredit\b|\budhaar\b|\budhar\b|\bborrow)/i;
 
 function detectType(raw) {
   const t = normalize(raw);
@@ -169,6 +183,10 @@ const STOPWORDS = new Set([
   'கொடுத்தார்', 'கொடுத்தாங்க', 'கொடுத்தான்', 'கொடுத்தாரு', 'குடுத்தார்', 'குடுத்தாரு', 'குடுத்தாங்க', 'பணம்',
   'கட்டினார்', 'கட்டிட்டார்', 'கட்டினாங்க', 'வாங்கினார்', 'வாங்கினாங்க', 'இன்று', 'இன்னைக்கு', 'ஒரு', 'அவர்', 'அவங்க',
   'credit', 'paid', 'rs', 'rupees', 'rupee', 'udhaar', 'udhar', 'for', 'ku', 'to', 'gave', 'received', 'the', 'a', 'of',
+  'அண்ணே', 'அண்ணா', 'அண்ணாச்சி', 'அண்ணன்', 'அக்கா', 'அம்மா', 'அம்மிணி', 'மாமா', 'சார்', 'ஐயா', 'தம்பி', 'பாய்', 'சாமி', 'தாத்தா', 'பாட்டி', 'மேடம்',
+  'அவரு', 'அவன்', 'அவள்', 'இருக்காருல்ல', 'இருக்காங்கல்ல', 'வந்து', 'நேத்து', 'காலையில', 'சாயங்காலம்', 'துட்டு', 'கேஷ்', 'காசு', 'பைசா', 'கணக்குல', 'கணக்கில்',
+  'மறக்காம', 'மறக்காதே', 'மறந்துடாத', 'நாளைக்கு', 'நேற்று', 'வருவாரு', 'வருவாங்க', 'போனாரு', 'போனாங்க', 'சொன்னாரு', 'சொன்னாங்க', 'எல்லாம்', 'அவ்வளவு', 'தான்', 'சரியா',
+  'கேளுங்க', 'கேட்டீங்களா', 'பாருங்க', 'அப்புறம்', 'அதுக்கு', 'இதுக்கு', 'ஒன்னு', 'கொஞ்சம்', 'நிறைய', 'அரிசி', 'பருப்பு', 'எண்ணெய்', 'சர்க்கரை', 'பால்', 'காய்கறி', 'மளிகை', 'சாமான்கள்',
   'இந்த', 'அந்த', 'மாசம்', 'வாரம்', 'ஆச்சு', 'போட்டு', 'போடு', 'சேர்', 'சேருங்க', 'என்று', 'னு', 'ன்னு',
 ]);
 
@@ -176,6 +194,7 @@ const STOPWORDS = new Set([
 function stemName(tok) {
   let t = tok;
   const rules = [
+    [/த்துக்கு$/, 'ம்'], [/த்துகிட்ட$/, 'ம்'], [/த்தோட$/, 'ம்'], [/த்திடம்$/, 'ம்'], [/வுக்கு$/, ''], [/விடம்$/, ''], [/வோட$/, ''],
     [/னுக்கு$/, 'ன்'], [/ருக்கு$/, 'ர்'], [/ளுக்கு$/, 'ள்'], [/லுக்கு$/, 'ல்'], [/ணுக்கு$/, 'ண்'],
     [/கிட்ட$/, ''], [/கிட்டே$/, ''], [/ட்ட$/, ''], [/க்கு$/, ''], [/ிடம்$/, ''],
     [/னோட$/, 'ன்'], [/ரோட$/, 'ர்'], [/ோட$/, ''], [/ின்$/, ''], [/ுக்கு$/, ''],
@@ -286,9 +305,9 @@ const PHONE_MARKER_RE = /(நம்பர்|எண்|மொபைல்|செ
 // ---- customer resolution (exact -> sound-alike -> suggestions) ----
 // ---- query vocabulary: Tamil script and Tanglish (Latin) spellings ----
 const QWORDS = [
-  ['howmuch', /^(எம்புட்டு|எத்தன|emputtu|எ(வ்வ|வ்|வ)?[ளல][ோவ]|எத்தனை|y?e+v+a?l+(o|av?u)$|ye?vlo$|ewlo$|how$|much$)/i],
+  ['howmuch', /^(எம்புட்டு|எத்ற|எத்ர|எத்தர|எத்தினி|எத்தன|emputtu|எ(வ்வ|வ்|வ)?[ளல][ோவ]|எத்தனை|y?e+v+a?l+(o|av?u)$|ye?vlo$|ewlo$|how$|much$)/i],
   ['baaki', /^(மிச்சம்|பாக்கி|பாகி|பாக்|michcham|[bp]a{1,2}k{1,2}i$|pending$|balance$|dues?$|baaki$)/i],
-  ['debt', /^(தரணு|தரனு|தரவேண்டிய|தரவேண்டும்|தர வேண்டும்|tharanu|taranu|tharavendum|owes?$)/i],
+  ['debt', /^(தரோணு|தரோனு|தரானு|தரவே|தரணு|தரனு|தரவேண்டிய|தரவேண்டும்|தர வேண்டும்|tharanu|taranu|tharavendum|owes?$)/i],
   ['who', /^(யார்|யாரு|யாருக்கு|யாரெல்லாம்|yaar|yaaru|yar$|yaru|yarukku|who$)/i],
   ['most', /^(அதிகம்|அதிகமா|ரொம்ப|a?[dt]h?igam|[ae]dhigam|athigama|adhigama|most$|highest$|maximum$|top$)/i],
   ['total', /^(எல்லோரு|எல்லாரு|எல்லோர்|எல்லா|ellaru|ellorum|ellarukkum|மொத்த|மொத்தம்|mo?t{1,2}ham|total$|overall$)/i],
@@ -301,7 +320,7 @@ function qWord(tok) {
   return null;
 }
 
-const KEYWORD_RE = /^(ரூபாய்|ரூபா|ரூவா|ருபா|ரூ|கடன்|பாக்கி|credit|paid|rs$|rupees?|rupai|rubai|udhaar|udhar|number|phone|mobile|cell|customer|pudh?iya|puthiya|new$|நம்பர்|எண்|மொபைல்|செல்|போன்|புதிய|புது|வாடிக்கையாளர்|கஸ்டமர்)/i;
+const KEYWORD_RE = /^(ரூபாய்|ரூபா|ரூவா|ருபா|ரூ|கடன்|பாக்கி|credit|paid|rs$|rupees?|rupai|rubai|udhaar|udhar|number|phone|mobile|cell|customer|pudh?iya|puthiya|new$|நம்பர்$|எண்$|மொபைல்$|செல்$|செல்போன்$|போன்$|புதிய$|புது$|புதுசு|புதுசா|வாடிக்கையாளர்|கஸ்டமர்)/i;
 
 function candidateTokens(text) {
   const out = [];
@@ -386,7 +405,9 @@ function parseQuery(raw, customers, alts) {
     // "<name> evalo paki" with a name we do not have
     const names = candidateTokens(raw);
     if (names.length) return { intent: 'customer_unknown', heard: names[0], suggestions: m.suggestions };
-    return { intent: 'total_pending' };
+    // a bare "எவ்வளவு?" is usually a customer asking a price, not the shopkeeper asking for dues
+    if (cats.has('baaki') || cats.has('debt')) return { intent: 'total_pending' };
+    return { intent: 'unknown' };
   }
   return { intent: 'unknown' };
 }
@@ -456,4 +477,65 @@ function interpret(raw, customers, alts = []) {
   };
 }
 
-module.exports = { normalize, extractAmount, detectType, interpret, parseTamilWords, guessNewName, findKnownCustomer, stemName, parseDigits, normalizePhone, isValidPhone, resolveCustomer };
+// ---------- voice commands (navigation and control, so no button is needed) ----------
+const CMD = [
+  ['stop', /^(நிறுத்து|நிறுத்துங்க|போதும்|ஸ்டாப்|stop|கேட்காதே|கேக்காத|மைக் ஆஃப்|போதும் கேட்டது)/i],
+  ['undo', /(கடைசி.{0,12}(அழி|நீக்கு|வேண்டாம்|கேன்சல்)|தப்பா போட்டுட்டேன்|தப்பா எழுதிட்டேன்|அழிச்சிடு|அழிச்சுடு|செயல்தவிர்|undo|கடைசியா போட்டத.{0,8}(அழி|நீக்கு))/i],
+  ['repeat', /(திரும்ப சொல்லு|மீண்டும் சொல்லு|திருப்பி சொல்லு|மறுபடி சொல்லு|என்ன சொன்ன|repeat)/i],
+  ['help', /^(என்ன சொல்லலாம்|உதவி|ஹெல்ப்|help|எப்படி சொல்ல)/i],
+  ['customers', /(வாடிக்கையாளர்.{0,6}(பட்டியல்|லிஸ்ட்|காட்டு|எல்லாம்)|கஸ்டமர் லிஸ்ட்|customer list|எல்லா வாடிக்கையாளர்)/i],
+  ['report', /^(அறிக்கை|ரிப்போர்ட்|report|மாத கணக்கு|இந்த மாச கணக்கு காட்டு)/i],
+  ['home', /^(முகப்பு|ஹோம்|home|முதல் பக்கம்)/i],
+];
+const OPEN_RE = /(கணக்கை|கணக்கு|அக்கவுண்ட்|பக்கம்|டீடெயில்ஸ்|details).{0,4}(திற|காட்டு|காமி|பாரு|பார்|open|show)/i;
+const REMIND_RE = /(நினைவூட்டு|நினைவு படுத்து|ரிமைண்டர்|ரிமைண்ட்|மெசேஜ் அனுப்பு|வாட்ஸ்அப் அனுப்பு|வாட்ஸ்அப்|remind)/i;
+function parseCommand(raw, customers, alts = []) {
+  const text = normalize(raw);
+  if (!text || extractAmount(text)) return null;
+  for (const [action, re] of CMD) if (re.test(text)) return { kind: 'command', action, text };
+  if (OPEN_RE.test(text) || REMIND_RE.test(text)) {
+    const m = resolveCustomer([text, ...alts], customers);
+    if (m.customer) return { kind: 'command', action: REMIND_RE.test(text) ? 'remind' : 'open', customer: m.customer, customer_id: m.customer.id, text };
+  }
+  return null;
+}
+
+// Several entries in one breath: "முருகன் 200 கடன் அப்புறம் செல்வம் 100 கொடுத்தார்"
+const SPLIT_RE = /\s*(?:,|;|அப்புறம்|அப்பறம்|அடுத்து|அடுத்தது|அதுக்கப்புறம்|மற்றும்|அதோட|பிறகு|and then|then)\s+/i;
+function interpretMulti(raw, customers) {
+  const parts = String(raw || '').split(SPLIT_RE).map((x) => normalize(x)).filter(Boolean);
+  if (parts.length < 2) return null;
+  const entries = parts.map((p) => interpret(p, customers));
+  if (!entries.every((e) => e.kind === 'entry' && e.amount && e.name)) return null;
+  return { kind: 'multi', text: normalize(raw), entries };
+}
+
+// Main entry point used by the server: command, several entries, or one entry/question.
+function understand(raw, customers, alts = [], opts = {}) {
+  const cmd = parseCommand(raw, customers, alts);
+  if (cmd) return cmd;
+  const multi = interpretMulti(raw, customers);
+  if (multi) return multi;
+  const r = interpret(raw, customers, alts);
+  if (opts.live && !actionable(r)) return { ...r, ignored: true };
+  return r;
+}
+
+// In always-listening mode the shop is noisy: only act on sentences that are clearly ledger commands,
+// so customers' chatter ("ரெண்டு வடை குடுங்க") is ignored instead of becoming an entry.
+const HAS_TYPE_OR_RUPEE = /(₹|rs\.?|rupees?|rupai|rubai|rupa\b|ruba\b|ruva\b|ரூவா|ரூபா|ரூபாய்|ருபாய்|ரூ\b)/i;
+function actionable(r) {
+  if (!r) return false;
+  if (r.kind === 'command' || r.kind === 'multi') return true;
+  if (r.kind === 'query') return r.intent && r.intent !== 'unknown' && (r.intent !== 'customer_unknown' || /(பாக்கி|paki|baaki|தரணு|தர வேண்)/i.test(r.text || ''));
+  if (r.kind === 'phone') return !!(r.name && (r.phone || r.isNewCustomer));
+  if (r.kind === 'entry') {
+    if (!r.name || !r.amount) return false;
+    const explicitType = !r.typeGuessed;
+    if (r.customer_id) return explicitType || HAS_TYPE_OR_RUPEE.test(r.text) || /^\S+\s+\d+$/.test(r.text); // "முருகன் 200"
+    return explicitType && HAS_TYPE_OR_RUPEE.test(r.text); // a new name needs both a rupee word and கடன்/கொடுத்தார்
+  }
+  return false;
+}
+
+module.exports = { understand, actionable, parseCommand, interpretMulti, normalize, extractAmount, detectType, interpret, parseTamilWords, guessNewName, findKnownCustomer, stemName, parseDigits, normalizePhone, isValidPhone, resolveCustomer };

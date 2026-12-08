@@ -1,0 +1,13 @@
+{
+  "name": "கணக்கு பேசும் · Kanakku Pesum",
+  "short_name": "கணக்கு பேசும்",
+  "description": "Tamil voice-first credit ledger for small shops",
+  "lang": "ta",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f5efe3",
+  "theme_color": "#0e6b49",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}

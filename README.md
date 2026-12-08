@@ -18,13 +18,31 @@ Open http://localhost:3000 in **Google Chrome** (voice needs Chrome or another b
 **Demo login:** mobile `9999999999`, PIN `1234` (seeded with 5 sample customers).
 Or tap "Create account" to register your own shop.
 
-Run without Docker (Node 22.13+): `npm install && npm start`. Tests: `npm test` (43 automated tests: parser, name matching, questions, new customers, API).
+Run without Docker (Node 22.13+): `npm install && npm start`. Tests: `npm test` (50 automated tests: parser, name matching, dialects, voice commands, questions, new customers, voice, API).
 
-## Try the voice flow (tap the mic and speak in Tamil)
+## Shop mode: tap once, then voice only
+
+Tap the big mic **once** when you open the shop. From then on the app keeps listening, and you never need to touch the screen:
+say an entry, it reads it back, you say "ஆமா" and it is saved (with the new balance spoken back). Say "நிறுத்து" to stop listening.
+(Browsers need one tap to allow the microphone and sound; after that everything is by voice.)
 
 | Say | What happens |
 |---|---|
-| "முருகன் 450 ரூபாய்க்கு சாமான் வாங்கி கடன் வச்சார்" | Draft: Murugan, ₹450, credit. App reads it back, you tap ஆமா ✔ |
+| "முருகன் 200 கடன் அப்புறம் செல்வம் 100 கொடுத்தார்" | Several entries in one breath, confirmed together with one "ஆமா" |
+| "கடைசி பதிவை அழி" / "தப்பா போட்டுட்டேன் அழிச்சிடு" | Reads back the last entry and deletes it after "ஆமா" |
+| "முருகன் கணக்கை திற" / "வாடிக்கையாளர் பட்டியல் காட்டு" / "அறிக்கை காட்டு" / "முகப்புக்கு போ" | Voice navigation |
+| "பாண்டிக்கு நினைவூட்டு" | Opens the WhatsApp reminder (WhatsApp itself still needs one tap on Send) |
+| "திரும்ப சொல்லு" / "என்ன சொல்லலாம்" / "நிறுத்து" | Repeat, help, stop listening |
+
+**Dialects:** besides standard Tamil, the parser knows regional words for credit, payment and "how much", e.g. Chennai "கணக்குல வச்சுக்கோ", "துட்டு குடுத்துட்டாரு"; Madurai "எம்புட்டு", "கட்டிப்புட்டாரு"; Tirunelveli "எழுதிக்கோ அண்ணாச்சி", "அடைச்சிட்டாங்க"; Kongu "குடுத்துபோட்டாருங்க", "தரோணும்"; Kanyakumari / Palakkad "எத்ற", "எத்ர", "தந்நு", "கடம்". Honorifics (அண்ணே, அக்கா, அம்மிணி…) are never mistaken for names. A 54-sentence dialect test runs with `npm test`.
+
+**Background talk:** in shop mode, sentences that are not clearly ledger commands ("ரெண்டு வடை குடுங்க", "சில்லறை இருக்கா") are ignored quietly, and nothing is saved without a spoken "ஆமா" (silence = not saved). For a crowded shop, turn on the wake word in ⚙ Settings: then only sentences starting with "கணக்கு…" are used.
+
+## Try the voice flow
+
+| Say | What happens |
+|---|---|
+| "முருகன் 450 ரூபாய்க்கு சாமான் வாங்கி கடன் வச்சார்" | Draft: Murugan, ₹450, credit. The app reads it back in Tamil and **listens for your answer**: say "ஆமா" / "சரி" to save, "இல்லை" / "வேண்டாம்" to cancel, or "இல்ல, முந்நூறு" to correct the amount. No tap needed (buttons still work) |
 | "முருகன் நானூத்தம்பது ரூபாய் கடன்" | Spoken number words are understood (₹450) |
 | "முருகன் 200 ரூபாய் கொடுத்தார்" | Payment received, balance reduces |
 | "Kumar ku 150 credit" | Mixed Tamil-English works |
@@ -55,29 +73,40 @@ Built and tested:
 - Monthly report (credit given, collected, recovery rate, top pending) and CSV export
 - Tamil / English UI toggle
 
-Not built (planned, not in this prototype): offline sync, customer-confirm link, PDF passbook, LLM-based parsing, automatic WhatsApp sending, voice yes/no confirmation (confirmation is by tap).
+- **Hands-free confirmation:** after the read-back the app listens for ஆமா / இல்லை (Tamil, Tanglish or English) or a corrected amount; can be switched off in ⚙ Settings
+- **Numbers spoken as Tamil words** in every reply ("₹2,550" is said as "இரண்டாயிரத்து ஐநூற்றி ஐம்பது ரூபாய்"), and the parser understands the same words back (tested for every number up to 3 lakh)
+- **Live words while you speak**, an animated voice orb (listening / thinking / speaking), conversation-style replies, first-run Tamil guide
+- **Optional Sarvam AI voice** (`SARVAM_API_KEY`): natural Indian Tamil voice for replies and Sarvam speech-to-text for recognition; without a key the free defaults are used
+- **Installable app (PWA):** add to home screen; the app screen opens even without signal (voice and data need internet)
+
+Not built (planned): telling the shopkeeper's voice apart from customers' voices (speaker recognition), offline entry queue and sync, customer-confirm link, PDF passbook, LLM-based parsing, automatic WhatsApp sending.
 
 ## Architecture
 
 - `src/server.js` Express API + static frontend. `src/db.js` SQLite (Node's built-in `node:sqlite`) stored in the `ledger-data` Docker volume, so data survives restarts.
 - `src/parser.js` rule-based Tamil/Tamil-English parser (no external AI service).
 - `public/` vanilla JS single-page app, mobile-first.
-- Voice input: browser Web Speech API (`ta-IN`). Voice output: browser speech synthesis.
+- Voice input: browser Web Speech API (`ta-IN`, live interim words, 5 alternatives), or Sarvam AI speech-to-text through `/api/stt` when a key is set.
+- Voice output: `/api/tts` (Sarvam AI Bulbul if a key is set, else the online Tamil voice), then any installed Tamil voice. Never an English voice.
 
 ## Configuration (all optional)
 
 | Variable | Default | Purpose |
 |---|---|---|
 | `PORT` | 3000 | Host port |
-| `SESSION_SECRET` | change-me-in-production | Signs login tokens. **Set this in any real deployment.** |
+| `SESSION_SECRET` | random, saved in the volume | Signs login tokens. |
 | `SEED_DEMO` | true | Seeds the demo shop when the database is empty. Set `false` to disable. |
+| `SARVAM_API_KEY` | (empty) | Optional. Enables Sarvam AI's Tamil voice and speech recognition. |
+| `SARVAM_TTS_SPEAKER`, `SARVAM_TTS_MODEL`, `SARVAM_STT_MODEL` | (empty) | Optional Sarvam voice/model names; empty uses Sarvam's defaults. |
 
-No API keys are needed.
+No API keys are needed: `docker compose up` works as is. If `SESSION_SECRET` is not set, the app generates a random one and keeps it in the data volume.
 
 ## Limits (honest)
 
-- Tamil speech recognition uses Chrome's Web Speech API, which sends audio to the browser vendor's service, so it needs internet and works best in Chrome. Accuracy varies with accent and noise; that is why every entry is read back and confirmed before saving.
-- Replies are always Tamil (text and voice), even if the screen labels are switched to English; names the microphone wrote in English letters are shown and spoken in Tamil script (`public/translit.js`). Voice order: the voice you picked in ⚙ Settings, otherwise a natural Tamil voice generated by the app's own server (`/api/tts`, which calls the unofficial Google Translate speech endpoint, so it needs internet and could stop working without notice), otherwise any Tamil voice installed on the device (Windows: Settings → Time & language → Speech → Add voices → Tamil). An English voice is never used for Tamil text; if none of these is available the reply is shown on screen with a hint.
+- The Sarvam AI integration follows Sarvam's published API but was not tested against the live service while building (no key available); without a key nothing changes.
+- Tamil speech recognition uses Chrome's Web Speech API (unless a Sarvam key is set), which sends audio to the browser vendor's service, so it needs internet and works best in Chrome. Accuracy varies with accent and noise; that is why every entry is read back and confirmed before saving.
+- Replies are always Tamil (text and voice), even if the screen labels are switched to English; names the microphone wrote in English letters are shown and spoken in Tamil script (`public/translit.js`). Voice order: the voice you picked in ⚙ Settings, otherwise a natural Tamil voice generated by the app's own server (`/api/tts`: Sarvam AI when `SARVAM_API_KEY` is set; otherwise the unofficial Google Translate speech endpoint, which needs internet and could stop working without notice), otherwise any Tamil voice installed on the device (Windows: Settings → Time & language → Speech → Add voices → Tamil). An English voice is never used for Tamil text; if none of these is available the reply is shown on screen with a hint.
+- Dialect support is vocabulary-level and was written and tested by us with typed sentences, not recordings of real speakers. How well each accent is *heard* depends on the speech recognizer (Chrome or Sarvam). Background noise and other voices are handled by Chrome's own processing plus the ledger-only filter and the spoken "ஆமா" check; the app cannot yet recognise who is speaking. A collar mic or Bluetooth earpiece helps a lot in a noisy shop.
 - Name matching is a best effort: very short names with the same consonants can still need a tap on the suggestion chips, and a spelling that sounds very different from the stored name will be offered as a new customer. Use "✏ பெயர் மாற்று" on a customer to fix a name. There is no duplicate-merge feature yet.
 - The rule-based parser covers common spoken patterns and number words, not every phrasing. Unrecognised sentences get a "try again" message instead of a wrong entry.
 - Prototype security: PINs are 4-6 digits, there is no SMS OTP, and data is in a single SQLite file.

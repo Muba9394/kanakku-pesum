@@ -3,8 +3,8 @@ const express = require('express');
 const path = require('node:path');
 const { openDb } = require('./db');
 const auth = require('./auth');
-const { interpret, parseDigits, extractAmount, isValidPhone } = require('./parser');
-const { latinToTamil } = require('../public/translit.js');
+const { understand, parseDigits, extractAmount, isValidPhone } = require('./parser');
+const { latinToTamil, toSpeakable } = require('../public/translit.js');
 const tn = (name) => latinToTamil(name); // names spoken/shown in Tamil replies are always Tamil script
 
 const TZ_OFFSET_MIN = Number(process.env.TZ_OFFSET_MIN || 330); // IST
@@ -32,8 +32,29 @@ function ttsChunks(text) {
   }
   return out;
 }
-async function synthTamil(text, doFetch) {
-  if (ttsCache.has(text)) return ttsCache.get(text);
+// Voice providers, best first:
+//  1. Sarvam AI Bulbul (natural Indian Tamil voice) when SARVAM_API_KEY is set
+//  2. Google Translate's Tamil voice (no key; unofficial, can fail)
+// The browser falls back to an installed Tamil voice if both fail. An English voice is never used.
+const SARVAM = 'https://api.sarvam.ai';
+const sarvamKey = () => process.env.SARVAM_API_KEY || '';
+async function sarvamTts(text, doFetch) {
+  const base = { text, pace: Number(process.env.SARVAM_TTS_PACE || 1) };
+  if (process.env.SARVAM_TTS_MODEL) base.model = process.env.SARVAM_TTS_MODEL;
+  if (process.env.SARVAM_TTS_SPEAKER) base.speaker = process.env.SARVAM_TTS_SPEAKER;
+  const call = (body) => doFetch(`${SARVAM}/text-to-speech`, {
+    method: 'POST', headers: { 'api-subscription-key': sarvamKey(), 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  });
+  // current API names the field language_code; older versions used target_language_code
+  let r = await call({ ...base, language_code: 'ta-IN' });
+  if (r.status === 400 || r.status === 422) r = await call({ ...base, target_language_code: 'ta-IN' });
+  if (!r.ok) throw new Error(`sarvam_tts_${r.status}`);
+  const j = await r.json();
+  const audio = Buffer.concat((j.audios || []).map((a) => Buffer.from(a, 'base64')));
+  if (!audio.length) throw new Error('sarvam_tts_empty');
+  return { audio, type: 'audio/wav', provider: 'sarvam' };
+}
+async function googleTts(text, doFetch) {
   const bufs = [];
   for (const chunk of ttsChunks(text)) {
     const url = `https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=ta&q=${encodeURIComponent(chunk)}`;
@@ -43,9 +64,39 @@ async function synthTamil(text, doFetch) {
   }
   const audio = Buffer.concat(bufs);
   if (!audio.length) throw new Error('tts_empty');
+  return { audio, type: 'audio/mpeg', provider: 'google' };
+}
+async function synthTamil(text, doFetch) {
+  const spoken = toSpeakable(text); // numbers as Tamil words, Latin names in Tamil script
+  if (ttsCache.has(spoken)) return ttsCache.get(spoken);
+  let out = null;
+  if (sarvamKey()) { try { out = await sarvamTts(spoken, doFetch); } catch (e) { console.error('sarvam tts failed:', e.message); } }
+  if (!out) out = await googleTts(spoken, doFetch);
   if (ttsCache.size > 300) ttsCache.delete(ttsCache.keys().next().value);
-  ttsCache.set(text, audio);
-  return audio;
+  ttsCache.set(spoken, out);
+  return out;
+}
+// Speech-to-text with Sarvam (better for Tamil accents than the browser); only when a key is set.
+async function sarvamStt(buf, mime, doFetch) {
+  const fd = new FormData();
+  const ext = /wav/.test(mime) ? 'wav' : /ogg/.test(mime) ? 'ogg' : /mp4|m4a|aac/.test(mime) ? 'm4a' : 'webm';
+  fd.append('file', new Blob([buf], { type: mime || 'audio/webm' }), `speech.${ext}`);
+  fd.append('language_code', 'ta-IN');
+  if (process.env.SARVAM_STT_MODEL) fd.append('model', process.env.SARVAM_STT_MODEL);
+  const r = await doFetch(`${SARVAM}/speech-to-text`, { method: 'POST', headers: { 'api-subscription-key': sarvamKey() }, body: fd });
+  if (!r.ok) throw new Error(`sarvam_stt_${r.status}`);
+  const j = await r.json();
+  return String(j.transcript || '').trim();
+}
+
+// "ஆமா / சரி / ok" -> yes, "இல்லை / வேண்டாம் / no" -> no, anything else -> null
+function yesNo(text) {
+  const x = String(text || '').toLowerCase().replace(/[.,!?]/g, ' ');
+  const NO = /(இல்லை|இல்ல|இல்லே|வேண்டாம்|வேணாம்|வேணா|தப்பு|தவறு|கேன்சல்|ரத்து|\bno\b|\bnope\b|\bnahi\b|\bnaa?\b|\bcancel\b|\bwrong\b|\billa[iy]?\b|\bvendam\b|\bvenaam\b|\bthappu\b)/;
+  const YES = /(ஆமா|ஆமாம்|ஆம்|சரி|சரிதான்|ஓகே|ஓக்கே|போடு|போட்டுடு|சேர்|சேமி|எழுது|கரெக்ட்|\byes\b|\byeah\b|\byep\b|\bok\b|\bokay\b|\bseri\b|\bsari\b|\baama\b|\baamaa\b|\bama\b|\bhaa?n\b|\bcorrect\b|\bsave\b|\bpodu\b)/;
+  if (NO.test(x)) return 'no';
+  if (YES.test(x)) return 'yes';
+  return null;
 }
 
 function createApp(db, opts = {}) {
@@ -70,6 +121,7 @@ function createApp(db, opts = {}) {
     insertEntry: db.prepare('INSERT INTO entries (user_id, customer_id, type, amount, note) VALUES (?,?,?,?,?)'),
     entry: db.prepare('SELECT id, customer_id FROM entries WHERE id = ? AND user_id = ?'),
     deleteEntry: db.prepare('DELETE FROM entries WHERE id = ? AND user_id = ?'),
+    lastEntry: db.prepare('SELECT e.id, e.type, e.amount, e.created_at, c.name AS customer_name, c.id AS customer_id FROM entries e JOIN customers c ON c.id = e.customer_id WHERE e.user_id = ? ORDER BY e.id DESC LIMIT 1'),
     totals: db.prepare(`
       SELECT
         COALESCE(SUM(CASE e.type WHEN 'credit' THEN e.amount ELSE -e.amount END),0) AS pending,
@@ -216,6 +268,34 @@ function createApp(db, opts = {}) {
     });
   }));
 
+  // Several entries confirmed together (spoken in one sentence); all or nothing
+  app.post('/api/entries/batch', wrap((req, res) => {
+    const list = Array.isArray(req.body && req.body.entries) ? req.body.entries.slice(0, 10) : [];
+    if (!list.length) return res.status(400).json({ error: 'entries_required' });
+    for (const e of list) {
+      const a = Number(e.amount);
+      if (!['credit', 'payment'].includes(e.type) || !Number.isInteger(a) || a < 1 || a > 10000000) return res.status(400).json({ error: 'invalid_entry' });
+      if (!e.customer_id && !String(e.customer_name || '').trim()) return res.status(400).json({ error: 'customer_required' });
+    }
+    const out = [];
+    db.exec('BEGIN');
+    try {
+      for (const e of list) {
+        let cust = e.customer_id ? q.customer.get(Number(e.customer_id), req.user.id) : null;
+        if (!cust && e.customer_name) {
+          const nm = String(e.customer_name).trim().slice(0, 60);
+          cust = q.customerByName.get(req.user.id, nm);
+          if (!cust) cust = q.customer.get(Number(q.insertCustomer.run(req.user.id, nm, null).lastInsertRowid), req.user.id);
+        }
+        if (!cust) throw Object.assign(new Error('customer_required'), { status: 400 });
+        const info = q.insertEntry.run(req.user.id, cust.id, e.type, Number(e.amount), null);
+        out.push({ id: Number(info.lastInsertRowid), customer_id: cust.id, type: e.type, amount: Number(e.amount) });
+      }
+      db.exec('COMMIT');
+    } catch (err) { db.exec('ROLLBACK'); if (err.status) return res.status(err.status).json({ error: err.message }); throw err; }
+    res.status(201).json({ entries: out });
+  }));
+
   // Undo / delete an entry
   app.delete('/api/entries/:id', wrap((req, res) => {
     const e = q.entry.get(Number(req.params.id), req.user.id);
@@ -230,7 +310,31 @@ function createApp(db, opts = {}) {
     const alts = Array.isArray(req.body && req.body.alternatives)
       ? req.body.alternatives.slice(0, 5).map((a) => String(a).slice(0, 300)).filter((a) => a && a !== text) : [];
     const customers = q.customers.all(req.user.id);
-    const r = interpret(text, customers, alts);
+    const live = !!(req.body && req.body.live);
+    const r = understand(text, customers, alts, { live });
+    // always-listening mode: background talk that is not a ledger command is ignored quietly
+    if (r.ignored) return res.json({ kind: 'ignored', text });
+    if (r.kind === 'command') {
+      const c = r.customer_id ? customers.find((x) => x.id === r.customer_id) : null;
+      const say = {
+        stop: 'சரி, கேட்பதை நிறுத்துகிறேன்.', undo: 'கடைசி பதிவை நீக்கவா?', repeat: '', home: 'முகப்பு.', customers: 'வாடிக்கையாளர் பட்டியல்.', report: 'இந்த மாத அறிக்கை.',
+        help: 'இப்படி சொல்லுங்கள்: முருகன் 450 ரூபாய் கடன். செல்வம் எவ்வளவு பாக்கி. முருகன் கணக்கை திற. கடைசி பதிவை அழி. நிறுத்து.',
+        open: c ? `${tn(c.name)} கணக்கு. பாக்கி ${Math.max(c.balance, 0)} ரூபாய்.` : '',
+        remind: c ? (c.phone ? `${tn(c.name)}க்கு வாட்ஸ்அப் செய்தி தயார். அனுப்பு பொத்தானை அழுத்துங்கள்.` : `${tn(c.name)}க்கு மொபைல் எண் இல்லை.`) : '',
+      }[r.action];
+      let last = null;
+      if (r.action === 'undo') {
+        last = q.lastEntry.get(req.user.id) || null;
+        if (last) last = { ...last, customer_name: last.customer_name };
+      }
+      return res.json({ kind: 'command', action: r.action, text, answer: r.action === 'undo' && !last ? 'நீக்க பதிவு இல்லை.' : r.action === 'undo' ? `${tn(last.customer_name)}, ${last.amount} ரூபாய் ${last.type === 'credit' ? 'கடன்' : 'வரவு'}. இதை நீக்கவா?` : say,
+        customer: c ? { id: c.id, name: c.name, phone: c.phone, balance: c.balance } : null, last });
+    }
+    if (r.kind === 'multi') {
+      const entries = r.entries.map((e) => ({ customer_id: e.customer_id, name: e.name, amount: e.amount, type: e.type, isNew: !e.customer_id }));
+      const answer = `${entries.length} பதிவுகள்: ${entries.map((e) => `${tn(e.name)} ${e.amount} ரூபாய் ${e.type === 'credit' ? 'கடன்' : 'வரவு'}`).join(', ')}. சரியா?`;
+      return res.json({ kind: 'multi', text, entries, answer });
+    }
     if (r.kind === 'phone') return res.json(r);
     if (r.kind === 'entry') {
       const known = r.customer_id ? customers.find((c) => c.id === r.customer_id) : null;
@@ -291,13 +395,37 @@ function createApp(db, opts = {}) {
     res.json({ amount: amount && amount <= 10000000 ? amount : null });
   }));
 
+  app.post('/api/voice/yesno', wrap((req, res) => {
+    const alts = [req.body && req.body.text, ...((req.body && req.body.alternatives) || [])].map((x) => String(x || '').slice(0, 200));
+    let answer = null;
+    for (const a of alts) { answer = yesNo(a); if (answer) break; }
+    res.json({ answer });
+  }));
+
+  // Which voice engines this server offers (the key itself never leaves the server)
+  app.get('/api/voice/config', (_req, res) => res.json({ stt: sarvamKey() ? 'sarvam' : 'browser', tts: sarvamKey() ? 'sarvam' : 'google' }));
+
+  // Speech-to-text: the browser posts the recorded audio; only available with SARVAM_API_KEY
+  app.post('/api/stt', express.raw({ type: () => true, limit: '5mb' }), async (req, res) => {
+    if (!sarvamKey()) return res.status(501).json({ error: 'stt_not_configured' });
+    if (!req.body || !req.body.length) return res.status(400).json({ error: 'audio_required' });
+    try {
+      const text = await sarvamStt(req.body, String(req.headers['content-type'] || 'audio/webm').split(';')[0], doFetch);
+      res.json({ text, alternatives: [] });
+    } catch (err) {
+      console.error('stt failed:', err.message);
+      res.status(502).json({ error: 'stt_unavailable' });
+    }
+  });
+
   // Tamil speech for any reply text (the browser plays the returned MP3)
   app.get('/api/tts', async (req, res) => {
     const text = String(req.query.text || '').trim().slice(0, 400);
     if (!text) return res.status(400).json({ error: 'text_required' });
     try {
-      const audio = await synthTamil(text, doFetch);
-      res.setHeader('Content-Type', 'audio/mpeg');
+      const { audio, type, provider } = await synthTamil(text, doFetch);
+      res.setHeader('Content-Type', type);
+      res.setHeader('X-Voice-Provider', provider);
       res.setHeader('Cache-Control', 'private, max-age=86400');
       res.send(audio);
     } catch (err) {
@@ -361,4 +489,4 @@ if (require.main === module) {
   app.listen(port, '0.0.0.0', () => console.log(`Kanakku Pesum running on http://localhost:${port}`));
 }
 
-module.exports = { createApp, seedDemo };
+module.exports = { yesNo, createApp, seedDemo };

@@ -14,7 +14,7 @@ const LATIN = { b: 'p', d: 't', g: 'k', c: 'k', f: 'p', j: 's', q: 'k', z: 'l', 
 // Returns a compact consonant "skeleton" for a name in Tamil or Latin script.
 function toKey(name) {
   const s = String(name || '').toLowerCase()
-    .replace(/zh/g, 'l').replace(/th|dh/g, 't').replace(/sh|ch/g, 's').replace(/ng/g, 'n')
+    .replace(/ksh/g, 'ts').replace(/([ie])y(?=[aeiou])/g, '$1').replace(/y\b/g, 'i').replace(/zh/g, 'l').replace(/th|dh/g, 't').replace(/sh|ch/g, 's').replace(/ng/g, 'n')
     .replace(/ph/g, 'p').replace(/kh|gh/g, 'k');
   const out = []; // letters, with null as a vowel/syllable separator
   const chars = [...s];
@@ -98,9 +98,11 @@ function bestMatches(tokens, customers) {
         const dist = distance(ck, tk.key);
         const lim = allowed(Math.min(ck.length, tk.key.length));
         // fuzzy matches only count near the start of the sentence, where names are spoken
-        const fuzzyOk = dist === 0 || tk.pos < 3;
+        // a word far into a long sentence can sound like a name by accident ("மறக்காம" ~ "முருகன்"),
+        // so far-away matches must be exact AND long enough to be distinctive
+        const fuzzyOk = tk.pos < 3 || (dist === 0 && tk.key.length >= 4);
         if (dist <= lim && fuzzyOk) {
-          if (!best || dist < best.dist) best = { dist, token: tk.tok };
+          if (!best || dist < best.dist || (dist === best.dist && tk.pos < best.pos)) best = { dist, token: tk.tok, pos: tk.pos };
         } else if (dist <= lim + 1 && tk.pos < 3 && Math.min(ck.length, tk.key.length) >= 3) {
           if (!best || (best.near && dist < best.dist)) best = { dist, token: tk.tok, near: true };
         }
@@ -108,7 +110,7 @@ function bestMatches(tokens, customers) {
     }
     if (best) scored.push({ customer: c, ...best });
   }
-  scored.sort((a, b) => a.dist - b.dist);
+  scored.sort((a, b) => a.dist - b.dist || (a.pos || 0) - (b.pos || 0));
   const hit = scored.find((s) => !s.near);
   return {
     best: hit || null,
